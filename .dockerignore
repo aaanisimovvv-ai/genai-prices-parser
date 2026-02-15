@@ -1,0 +1,12 @@
+.git
+.env
+.env.example
+.DS_Store
+*.csv
+*.json
+!requirements.txt
+README.md
+ET.py
+test.py
+import xml.etree.py
+__pycache__
