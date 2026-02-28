@@ -1,69 +1,71 @@
-# GenAI Prices Parser → PostgreSQL
+# GenAI Prices Parser -> PostgreSQL
 
-Ежедневный сервис, который скачивает актуальные цены LLM-моделей из
+Daily ETL service that fetches LLM model pricing data from
 [pydantic/genai-prices](https://github.com/pydantic/genai-prices)
-и загружает в PostgreSQL для BI-аналитики.
+and loads it into PostgreSQL for BI analytics.
 
-## Таблицы в PostgreSQL
+**Author:** Andrei Anisimov — [Telegram](https://t.me/ideasforai) | [LinkedIn](https://www.linkedin.com/in/aaanisimovvv/)
 
-### `genai_prices_daily` — актуальный снимок
-- **Пересоздаётся** при каждом запуске (DROP + CREATE)
-- Содержит только последние данные
-- Используется для текущих дашбордов
+## PostgreSQL Tables
 
-### `genai_prices_history` — историческая витрина
-- **Накапливает** данные за все дни
-- Ключ: `report_date` + `provider_id` + `model_id`
-- Идемпотентность: повторный запуск в тот же день перезаписывает данные
-- Используется для трендов и исторического анализа
+### `genai_prices_daily` — current snapshot
+- **Recreated** on each run (DROP + CREATE)
+- Contains only the latest data
+- Use for current dashboards
 
-### Структура таблиц
+### `genai_prices_history` — historical data
+- **Accumulates** data over time
+- Key: `report_date` + `provider_id` + `model_id`
+- Idempotent: re-running on the same day replaces existing data
+- Use for trends and historical analysis
 
-| Колонка | Тип | Описание |
+### Table Schema
+
+| Column | Type | Description |
 |---|---|---|
-| `report_date` | DATE | Дата загрузки данных |
-| `provider_id` | VARCHAR(100) | ID провайдера (anthropic, openai, google...) |
-| `provider_name` | VARCHAR(100) | Название провайдера |
-| `pricing_url` | TEXT | Ссылка на страницу цен |
-| `model_id` | VARCHAR(100) | ID модели |
-| `model_name` | VARCHAR(100) | Название модели |
-| `description` | TEXT | Описание модели |
-| `context_window` | BIGINT | Размер контекстного окна (токены) |
-| `input_price_per_mtok` | DOUBLE PRECISION | Цена input за 1M токенов (USD) |
-| `output_price_per_mtok` | DOUBLE PRECISION | Цена output за 1M токенов (USD) |
-| `cache_read_price_per_mtok` | DOUBLE PRECISION | Цена чтения кэша за 1M токенов |
-| `cache_write_price_per_mtok` | DOUBLE PRECISION | Цена записи кэша за 1M токенов |
-| `input_audio_price_per_mtok` | DOUBLE PRECISION | Цена аудио-ввода за 1M токенов |
-| `output_audio_price_per_mtok` | DOUBLE PRECISION | Цена аудио-вывода за 1M токенов |
-| `requests_price_per_kcount` | DOUBLE PRECISION | Цена за 1K запросов |
-| `has_tiered_pricing` | BOOLEAN | Есть ли многоуровневая тарификация |
-| `loaded_at` | TIMESTAMP | Время вставки записи |
+| `report_date` | DATE | Date when data was loaded |
+| `provider_id` | VARCHAR(100) | Provider ID (anthropic, openai, google...) |
+| `provider_name` | VARCHAR(100) | Provider name |
+| `pricing_url` | TEXT | Link to provider's pricing page |
+| `model_id` | VARCHAR(100) | Model ID |
+| `model_name` | VARCHAR(100) | Model name |
+| `description` | TEXT | Model description |
+| `context_window` | BIGINT | Context window size (tokens) |
+| `input_price_per_mtok` | DOUBLE PRECISION | Input price per 1M tokens (USD) |
+| `output_price_per_mtok` | DOUBLE PRECISION | Output price per 1M tokens (USD) |
+| `cache_read_price_per_mtok` | DOUBLE PRECISION | Cache read price per 1M tokens |
+| `cache_write_price_per_mtok` | DOUBLE PRECISION | Cache write price per 1M tokens |
+| `input_audio_price_per_mtok` | DOUBLE PRECISION | Audio input price per 1M tokens |
+| `output_audio_price_per_mtok` | DOUBLE PRECISION | Audio output price per 1M tokens |
+| `requests_price_per_kcount` | DOUBLE PRECISION | Price per 1K requests |
+| `has_tiered_pricing` | BOOLEAN | Whether tiered pricing applies |
+| `loaded_at` | TIMESTAMP | Row insertion timestamp |
 
-## Быстрый старт (Docker)
+## Quick Start (Docker)
 
 ```bash
-# Первый запуск — поднимает PostgreSQL + загружает данные
+# First run — starts PostgreSQL + loads data
 docker compose up --build
 
-# Повторный запуск (данные в PostgreSQL сохраняются в volume)
+# Subsequent runs (PostgreSQL data persists in volume)
 docker compose up loader
 ```
 
-PostgreSQL доступен на `localhost:5432` (user: `postgres`, password: `postgres`, db: `genai_prices`).
+PostgreSQL is available at `localhost:5432` (user: `postgres`, password: `postgres`, db: `genai_prices`).
 
-### Ежедневный запуск через cron + Docker
+### Daily cron job with Docker
 
 ```cron
-0 6 * * * cd /path/to/genai-prices-parser && docker compose up loader >> /var/log/genai-prices.log 2>&1
+5 0 * * * docker run --rm --network host --env-file /path/to/.env loader >> /var/log/genai-prices.log 2>&1
 ```
 
-### Подключение к внешнему PostgreSQL
+### Connecting to an external PostgreSQL
 
-Если PostgreSQL уже есть, запускайте только loader с нужными переменными:
+If you already have PostgreSQL running, use the loader only:
 
 ```bash
-docker compose run --rm \
-  -e PGHOST=your-pg-host \
+docker run --rm --network host \
+  -e PGHOST=localhost \
   -e PGPORT=5432 \
   -e PGDATABASE=genai_prices \
   -e PGUSER=your_user \
@@ -73,42 +75,42 @@ docker compose run --rm \
 
 ---
 
-## Установка без Docker
+## Installation Without Docker
 
-### 1. Зависимости
+### 1. Dependencies
 
 ```bash
 pip install -r requirements.txt
 ```
 
-### 2. Создание базы данных
+### 2. Create database
 
 ```bash
 psql -U postgres -c "CREATE DATABASE genai_prices;"
 ```
 
-### 3. Настройка подключения
+### 3. Configure connection
 
 ```bash
 cp .env.example .env
-# Отредактируйте .env под свои настройки
+# Edit .env with your settings
 ```
 
-### 4. Запуск
+### 4. Run
 
 ```bash
 export $(cat .env | xargs) && python3 parse-yaml.py
 ```
 
-### Ежедневный запуск: cron
+### Daily cron job
 
 ```cron
 0 6 * * * cd /path/to/genai-prices-parser && export $(cat .env | xargs) && /usr/bin/python3 parse-yaml.py >> /var/log/genai-prices.log 2>&1
 ```
 
-### Ежедневный запуск: systemd timer
+### systemd timer
 
-Создайте `/etc/systemd/system/genai-prices.service`:
+Create `/etc/systemd/system/genai-prices.service`:
 
 ```ini
 [Unit]
@@ -125,7 +127,7 @@ StandardOutput=journal
 StandardError=journal
 ```
 
-Создайте `/etc/systemd/system/genai-prices.timer`:
+Create `/etc/systemd/system/genai-prices.timer`:
 
 ```ini
 [Unit]
@@ -144,33 +146,33 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now genai-prices.timer
 ```
 
-## Полезные SQL-запросы для BI
+## Useful SQL Queries for BI
 
 ```sql
--- Актуальные цены всех моделей
+-- Current prices for all models
 SELECT * FROM genai_prices_daily
 ORDER BY provider_name, input_price_per_mtok DESC;
 
--- Топ-10 самых дешёвых моделей (input)
+-- Top 10 cheapest models (by input price)
 SELECT provider_name, model_id, input_price_per_mtok, output_price_per_mtok, context_window
 FROM genai_prices_daily
 WHERE input_price_per_mtok > 0
 ORDER BY input_price_per_mtok ASC
 LIMIT 10;
 
--- Динамика цены конкретной модели
+-- Price history for a specific model
 SELECT report_date, input_price_per_mtok, output_price_per_mtok
 FROM genai_prices_history
 WHERE provider_id = 'openai' AND model_id = 'gpt-4o'
 ORDER BY report_date;
 
--- Сравнение цен одной модели у разных провайдеров
+-- Compare prices for the same model across providers
 SELECT provider_name, model_id, input_price_per_mtok, output_price_per_mtok
 FROM genai_prices_daily
 WHERE model_id LIKE '%claude-3-5-sonnet%'
 ORDER BY input_price_per_mtok;
 
--- Сколько новых моделей появилось за последний месяц
+-- New models added in the last 30 days
 SELECT h.provider_name, h.model_id, MIN(h.report_date) AS first_seen
 FROM genai_prices_history h
 WHERE h.report_date >= CURRENT_DATE - INTERVAL '30 days'

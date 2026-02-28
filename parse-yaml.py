@@ -1,12 +1,12 @@
 """
-Парсер данных из pydantic/genai-prices → PostgreSQL.
+GenAI Prices Parser -> PostgreSQL.
 
-Скачивает data.json из GitHub, преобразует в плоскую таблицу
-и загружает в PostgreSQL:
-  - genai_prices_daily   — актуальный снимок (пересоздаётся при каждом запуске)
-  - genai_prices_history — накопительная таблица со всеми историческими данными
+Downloads data.json from pydantic/genai-prices on GitHub, flattens it
+into a tabular format, and loads into PostgreSQL:
+  - genai_prices_daily   — current snapshot (recreated on each run)
+  - genai_prices_history — cumulative table with all historical data
 
-Настройки подключения через переменные окружения (или .env файл):
+Connection settings via environment variables (or .env file):
   PGHOST, PGPORT, PGDATABASE, PGUSER, PGPASSWORD, PGSCHEMA
 """
 
@@ -21,7 +21,7 @@ import psycopg2
 from psycopg2.extras import execute_values
 
 # ---------------------------------------------------------------------------
-# Конфигурация
+# Configuration
 # ---------------------------------------------------------------------------
 DATA_URL = "https://raw.githubusercontent.com/pydantic/genai-prices/main/prices/data.json"
 
@@ -57,27 +57,27 @@ COLUMNS = [
 ]
 
 # ---------------------------------------------------------------------------
-# Загрузка данных из GitHub
+# Download data from GitHub
 # ---------------------------------------------------------------------------
 
 def download_data(url: str) -> List[dict]:
-    """Скачивает data.json из GitHub."""
-    print(f"[1/4] Скачиваю данные из GitHub...")
+    """Downloads data.json from GitHub."""
+    print(f"[1/4] Downloading data from GitHub...")
     with urllib.request.urlopen(url) as response:
         data = json.loads(response.read().decode("utf-8"))
-    print(f"       Получено {len(data)} провайдеров")
+    print(f"       Fetched {len(data)} providers")
     return data
 
 
 # ---------------------------------------------------------------------------
-# Преобразование данных
+# Data transformation
 # ---------------------------------------------------------------------------
 
 def extract_base_price(price_value) -> Optional[float]:
     """
-    Извлекает базовую цену из значения, которое может быть:
-    - числом (float/int)
-    - объектом TieredPrices с полями base и tiers
+    Extracts the base price from a value that can be:
+    - a number (float/int)
+    - a TieredPrices object with base and tiers fields
     - None
     """
     if price_value is None:
@@ -91,13 +91,13 @@ def extract_base_price(price_value) -> Optional[float]:
 
 def resolve_prices(prices_data) -> dict:
     """
-    Извлекает актуальные цены из данных модели.
+    Resolves the current prices from model data.
 
-    prices может быть:
-    - объектом ModelPrice (простые цены)
-    - списком ConditionalPrice (цены с условиями по дате/времени)
+    prices can be:
+    - a ModelPrice object (simple prices)
+    - a list of ConditionalPrice (prices with date/time constraints)
 
-    Для conditional prices берём самую актуальную цену на сегодня.
+    For conditional prices, picks the most recent applicable price as of today.
     """
     if isinstance(prices_data, dict):
         return prices_data
@@ -115,7 +115,7 @@ def resolve_prices(prices_data) -> dict:
                 start = date.fromisoformat(constraint["start_date"])
                 if start <= today:
                     best_prices = cp.get("prices", {})
-            # Off-peak (time-based) пропускаем — берём стандартную цену
+            # Skip off-peak (time-based) constraints, use standard pricing
             if "start_time" in constraint:
                 continue
 
@@ -125,7 +125,7 @@ def resolve_prices(prices_data) -> dict:
 
 
 def flatten_providers(providers: List[dict], report_date: date) -> List[tuple]:
-    """Преобразует иерархические данные провайдеров в плоские строки (tuples)."""
+    """Flattens hierarchical provider data into flat rows (tuples)."""
     rows = []
 
     for provider in providers:
@@ -178,7 +178,7 @@ def flatten_providers(providers: List[dict], report_date: date) -> List[tuple]:
                 input_tiered,
             ))
 
-    print(f"[2/4] Подготовлено {len(rows)} строк (report_date={report_date})")
+    print(f"[2/4] Prepared {len(rows)} rows (report_date={report_date})")
     return rows
 
 
@@ -215,12 +215,12 @@ VALUES %s
 
 
 def get_connection():
-    """Создаёт подключение к PostgreSQL."""
+    """Creates a connection to PostgreSQL."""
     return psycopg2.connect(**DB_CONFIG)
 
 
 def ensure_schema(conn):
-    """Создаёт схему, если она не public."""
+    """Creates the schema if it is not public."""
     if DB_SCHEMA != "public":
         with conn.cursor() as cur:
             cur.execute(f"CREATE SCHEMA IF NOT EXISTS {DB_SCHEMA}")
@@ -229,10 +229,10 @@ def ensure_schema(conn):
 
 def load_daily(conn, rows: List[tuple]):
     """
-    Пересоздаёт таблицу genai_prices_daily с актуальным снимком.
-    DROP + CREATE чтобы гарантировать чистые данные.
+    Recreates the genai_prices_daily table with a fresh snapshot.
+    DROP + CREATE to guarantee clean data.
     """
-    print(f"[3/4] Загружаю daily-таблицу ({TABLE_DAILY})...")
+    print(f"[3/4] Loading daily table ({TABLE_DAILY})...")
     with conn.cursor() as cur:
         cur.execute(f"DROP TABLE IF EXISTS {TABLE_DAILY}")
         cur.execute(CREATE_TABLE_SQL.format(table=TABLE_DAILY))
@@ -242,20 +242,19 @@ def load_daily(conn, rows: List[tuple]):
             rows,
         )
     conn.commit()
-    print(f"       Записано {len(rows)} строк в {TABLE_DAILY}")
+    print(f"       Inserted {len(rows)} rows into {TABLE_DAILY}")
 
 
 def load_history(conn, rows: List[tuple], report_date: date):
     """
-    Добавляет данные в накопительную таблицу genai_prices_history.
-    Если данные за эту дату уже есть — удаляет их и вставляет заново
-    (идемпотентность: можно запускать повторно в тот же день).
+    Appends data to the cumulative genai_prices_history table.
+    If data for this date already exists, deletes it first and reinserts
+    (idempotent: safe to re-run on the same day).
     """
-    print(f"[4/4] Загружаю history-таблицу ({TABLE_HISTORY})...")
+    print(f"[4/4] Loading history table ({TABLE_HISTORY})...")
     with conn.cursor() as cur:
         cur.execute(CREATE_TABLE_SQL.format(table=TABLE_HISTORY))
 
-        # Удаляем старые данные за эту дату (идемпотентность)
         cur.execute(
             f"DELETE FROM {TABLE_HISTORY} WHERE report_date = %s",
             (report_date,)
@@ -270,24 +269,24 @@ def load_history(conn, rows: List[tuple], report_date: date):
     conn.commit()
 
     if deleted > 0:
-        print(f"       Удалено {deleted} старых строк за {report_date}")
-    print(f"       Вставлено {len(rows)} строк в {TABLE_HISTORY}")
+        print(f"       Deleted {deleted} old rows for {report_date}")
+    print(f"       Inserted {len(rows)} rows into {TABLE_HISTORY}")
 
 
 # ---------------------------------------------------------------------------
-# Сводка
+# Summary
 # ---------------------------------------------------------------------------
 
 def print_summary(rows: List[tuple]):
-    """Выводит краткую сводку."""
+    """Prints a brief summary."""
     providers = set(r[1] for r in rows)       # provider_id
     with_prices = [r for r in rows if r[8] is not None]  # input_price_per_mtok
 
     print(f"\n{'='*60}")
-    print(f"  Дата:                 {rows[0][0]}")
-    print(f"  Провайдеров:          {len(providers)}")
-    print(f"  Всего моделей:        {len(rows)}")
-    print(f"  С ценами:             {len(with_prices)}")
+    print(f"  Date:                 {rows[0][0]}")
+    print(f"  Providers:            {len(providers)}")
+    print(f"  Total models:         {len(rows)}")
+    print(f"  With prices:          {len(with_prices)}")
     print(f"{'='*60}")
 
 
@@ -298,13 +297,13 @@ def print_summary(rows: List[tuple]):
 def main():
     report_date = date.today()
 
-    # 1. Скачиваем данные
+    # 1. Download data
     providers = download_data(DATA_URL)
 
-    # 2. Преобразуем
+    # 2. Transform
     rows = flatten_providers(providers, report_date)
 
-    # 3-4. Загружаем в PostgreSQL
+    # 3-4. Load into PostgreSQL
     conn = get_connection()
     try:
         ensure_schema(conn)
@@ -312,14 +311,13 @@ def main():
         load_history(conn, rows, report_date)
     except Exception as e:
         conn.rollback()
-        print(f"\nОШИБКА: {e}", file=sys.stderr)
+        print(f"\nERROR: {e}", file=sys.stderr)
         sys.exit(1)
     finally:
         conn.close()
 
-    # Сводка
     print_summary(rows)
-    print("\nГотово!")
+    print("\nDone!")
 
 
 if __name__ == "__main__":
