@@ -4,6 +4,8 @@ Daily ETL service that fetches LLM model pricing data from
 [pydantic/genai-prices](https://github.com/pydantic/genai-prices)
 and loads it into PostgreSQL for BI analytics.
 
+**Live dashboard:** [GenAI Prices on Yandex DataLens](https://datalens.yandex/4ydq4ls2tp9go)
+
 **Author:** Andrei Anisimov — [Telegram](https://t.me/ideasforai) | [LinkedIn](https://www.linkedin.com/in/aaanisimovvv/)
 
 ## PostgreSQL Tables
